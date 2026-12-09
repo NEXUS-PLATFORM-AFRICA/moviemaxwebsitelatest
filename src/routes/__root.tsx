@@ -1,0 +1,203 @@
+import { consumeSessionHandoff, isNativeApp } from "@/lib/native-app";
+import type { ErrorComponentProps } from "@tanstack/react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  Outlet,
+  Link,
+  createRootRouteWithContext,
+  useRouter,
+  HeadContent,
+  Scripts,
+  useRouterState,
+} from "@tanstack/react-router";
+import { useEffect, type ReactNode } from "react";
+
+import appCss from "../styles.css?url";
+import { Toaster } from "@/components/ui/sonner";
+import { SubscriptionProvider } from "@/hooks/useSubscription";
+import { AuthProvider } from "@/hooks/useAuth";
+import { DevToolsGuard } from "@/components/security/DevToolsGuard";
+import { MovieMaxTvPrompt } from "@/components/youku/MovieMaxTvPrompt";
+import { ReferralTracker } from "@/components/youku/ReferralTracker";
+import { DownloadTour } from "@/components/luo/DownloadTour";
+import { LiveSync } from "@/components/LiveSync";
+import { RouteProgress } from "@/components/youku/RouteProgress";
+import { AnnouncementBar } from "@/components/AnnouncementBar";
+import { ActivityTracker } from "@/components/ActivityTracker";
+import { PaymentKeepAlive } from "@/components/PaymentKeepAlive";
+import { CardPaymentWatcher } from "@/components/CardPaymentWatcher";
+import { UploadFloat } from "@/components/admin/UploadFloat";
+
+import { reportLovableError } from "../lib/lovable-error-reporting";
+import { registerDownloadWorker } from "@/lib/download";
+
+function NotFoundComponent() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div className="max-w-md text-center">
+        <h1 className="text-7xl font-bold text-foreground">404</h1>
+        <h2 className="mt-4 text-xl font-semibold text-foreground">Page not found</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          The page you're looking for doesn't exist or has been moved.
+        </p>
+        <div className="mt-6">
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Go home
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ErrorComponent({ error, reset }: ErrorComponentProps) {
+  console.error(error);
+  const router = useRouter();
+  useEffect(() => {
+    // A stale tab after an update can't fetch old page code — reload once.
+    const msg = String((error as Error)?.message ?? error);
+    if (/dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg)) {
+      const k = "chunk-reload-at";
+      const last = Number(sessionStorage.getItem(k) ?? 0);
+      if (Date.now() - last > 15000) {
+        sessionStorage.setItem(k, String(Date.now()));
+        window.location.reload();
+        return;
+      }
+    }
+    reportLovableError(error, { boundary: "tanstack_root_error_component" });
+  }, [error]);
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div className="max-w-md text-center">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          This page didn't load
+        </h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Something went wrong on our end. You can try refreshing or head back home.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-2">
+          <button
+            onClick={() => {
+              router.invalidate();
+              reset();
+            }}
+            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Try again
+          </button>
+          <a
+            href="/"
+            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            Go home
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  head: () => ({
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "theme-color", content: "#18191c" },
+      { name: "dmca-site-verification", content: "YVVrNitnektXNnBKdys5S1hPTWliQlFZckFEY3ZXZjRNbjNhbmk1WWp3QT01" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-title", content: "MOVIE MAX" },
+      { title: "MOVIE MAX — Stream Movies and Series" },
+      { name: "description", content: "Watch and Download Translated movies English, Hindi, Luganda, Luo, Teso, esla, ptbr, Tamil, Telugu and in their original language with subtitles." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+    links: [
+      { rel: "stylesheet", href: appCss },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Barlow:wght@400;500;600;700&display=swap",
+      },
+      { rel: "icon", href: "/favicon-192.png", type: "image/png", sizes: "192x192" },
+      { rel: "icon", href: "/favicon.png", type: "image/png" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      // Warm the poster/artwork CDNs so images start downloading with the very
+      // first request instead of after a fresh TLS handshake per rail.
+      { rel: "preconnect", href: "https://valiw.hakunaymatata.com", crossOrigin: "anonymous" },
+      { rel: "dns-prefetch", href: "https://valiw.hakunaymatata.com" },
+      { rel: "preconnect", href: "https://api7.aoneroom.com", crossOrigin: "anonymous" },
+      { rel: "dns-prefetch", href: "https://api7.aoneroom.com" },
+      { rel: "preconnect", href: "https://pbcdn.aoneroom.com", crossOrigin: "anonymous" },
+      { rel: "dns-prefetch", href: "https://pbcdn.aoneroom.com" },
+    ],
+    scripts: [
+      // DMCA badge helper: turns the footer's .dmca-badge link into DMCA's own
+      // protection-status popup. Loaded site-wide because the footer is SSR'd.
+      { src: "https://images.dmca.com/Badges/DMCABadgeHelper.min.js" },
+    ],
+  }),
+
+  shellComponent: RootShell,
+  component: RootComponent,
+  notFoundComponent: NotFoundComponent,
+  errorComponent: ErrorComponent,
+});
+
+function RootShell({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <HeadContent />
+      </head>
+      <body>
+        {children}
+        <Scripts />
+      </body>
+    </html>
+  );
+}
+
+function RootComponent() {
+  const { queryClient } = Route.useRouteContext();
+  const desktopAccount = useRouterState({ select: (state) => state.location.pathname === '/desktop-account' });
+
+  useEffect(() => {
+    void registerDownloadWorker().catch(() => {});
+    consumeSessionHandoff();
+    if (isNativeApp()) document.documentElement.classList.add("native-app");
+  }, []);
+
+  if (desktopAccount) return <QueryClientProvider client={queryClient}><AuthProvider><SubscriptionProvider><Outlet /><CardPaymentWatcher /></SubscriptionProvider></AuthProvider><Toaster position="top-center" richColors /></QueryClientProvider>;
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <LiveSync />
+      <PaymentKeepAlive />
+      <RouteProgress />
+      <AnnouncementBar />
+      <AuthProvider>
+        <UploadFloat />
+        <ActivityTracker />
+        <SubscriptionProvider>
+          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+          <Outlet />
+          <ReferralTracker />
+          <CardPaymentWatcher />
+        </SubscriptionProvider>
+      </AuthProvider>
+      <DevToolsGuard />
+      <MovieMaxTvPrompt />
+      <DownloadTour />
+      <Toaster position="top-center" richColors />
+    </QueryClientProvider>
+
+
+  );
+}
